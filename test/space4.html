@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Agentonic Matrix - 极简图纸展厅</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --paper-bg: #fbfaf6;
+            --ink-black: #111111;
+            --accent-red: #d12a2a;
+            --border-color: rgba(17, 17, 17, 0.2);
+        }
+
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: var(--paper-bg);
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: var(--ink-black); user-select: none;
+        }
+
+        #canvas-container {
+            width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1;
+        }
+
+        #noise-overlay {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            pointer-events: none; z-index: 5; opacity: 0.08;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.5' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+            mix-blend-mode: multiply;
+        }
+
+        #blocker {
+            position: absolute; width: 100%; height: 100%;
+            background-color: rgba(251, 250, 246, 0.85); backdrop-filter: blur(8px);
+            z-index: 50; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; text-align: center;
+            transition: opacity 0.5s ease, backdrop-filter 0.5s ease;
+        }
+
+        #instructions {
+            background: rgba(255, 255, 255, 0.8); border: 1px solid var(--ink-black); 
+            box-shadow: 8px 8px 0px rgba(0,0,0,0.08); 
+            padding: 50px 70px; cursor: pointer; transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+            backdrop-filter: blur(4px);
+        }
+        #instructions:hover { transform: translate(-2px, -2px); box-shadow: 10px 10px 0px rgba(0,0,0,0.05); }
+        #instructions:active { transform: translate(4px, 4px); box-shadow: 4px 4px 0px rgba(0,0,0,0.1); }
+
+        .title-large { font-size: 2.8rem; font-weight: 700; letter-spacing: 2px; margin-bottom: 5px; text-transform: uppercase; }
+        .highlight-red { color: var(--accent-red); }
+        .controls-hint { margin-top: 40px; font-size: 0.95rem; color: #555; line-height: 2.2; font-family: 'Courier New', Courier, monospace; }
+
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px;
+            pointer-events: none; z-index: 10; transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); opacity: 0.7;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: var(--ink-black); }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 1.5px; }
+        #crosshair::after { top: 0; left: 9px; width: 1.5px; height: 20px; }
+        #crosshair.active { transform: translate(-50%, -50%) scale(1.2) rotate(45deg); opacity: 1; }
+        #crosshair.active::before, #crosshair.active::after { background: var(--accent-red); height: 2px;}
+
+        #interaction-prompt {
+            position: absolute; top: calc(50% + 30px); left: 50%; transform: translateX(-50%);
+            font-weight: 600; font-size: 0.8rem; color: #fff; background: var(--accent-red);
+            padding: 6px 12px; letter-spacing: 1px; opacity: 0; transition: opacity 0.3s ease, transform 0.3s ease; z-index: 10; pointer-events: none;
+            box-shadow: 3px 3px 0px rgba(0,0,0,0.1);
+        }
+        #interaction-prompt.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+        /* 常规项目详情卡片 */
+        #info-card {
+            position: absolute; left: 80px; top: 50%; transform: translateY(-50%);
+            width: 420px; background: rgba(255, 255, 255, 0.98); border: 2px solid var(--ink-black);
+            box-shadow: 12px 12px 0px var(--accent-red); padding: 40px; z-index: 100;
+            opacity: 0; pointer-events: none; transition: opacity 0.4s ease, transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.1);
+            transform: translateY(-45%); backdrop-filter: blur(10px);
+        }
+        #info-card.visible { opacity: 1; pointer-events: auto; transform: translateY(-50%); }
+        #info-title { margin-top: 0; font-size: 1.6rem; border-bottom: 2px solid var(--ink-black); padding-bottom: 15px; margin-bottom: 25px; font-weight: 700; line-height: 1.4;}
+        #info-description { font-size: 0.95rem; line-height: 1.8; color: #333; margin-bottom: 25px; }
+        .tag { display: inline-block; border: 1px solid var(--ink-black); background: var(--paper-bg); padding: 4px 12px; margin-bottom: 10px; margin-right: 8px; font-size: 0.75rem; color: var(--ink-black); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+        .metrics-list { padding-left: 20px; margin-top: 15px; font-size: 0.9rem; color: #444; line-height: 1.8; }
+        .metrics-list li::marker { color: var(--accent-red); }
+        .btn-style { margin-top: 30px; background: var(--ink-black); color: #fff; border: none; padding: 10px 24px; font-size: 0.95rem; font-family: inherit; font-weight: 600; cursor: pointer; transition: all 0.2s; text-transform: uppercase; letter-spacing: 1px; width: 100%; }
+        .btn-style:hover { background: var(--accent-red); }
+        .btn-style:active { transform: translateY(2px); }
+
+        /* ==========================================
+           📺 新增：全屏 PDF 预览模态框样式
+           ========================================== */
+        #pdf-modal {
+            position: absolute; top: 3%; left: 3%; width: 94%; height: 94%;
+            background: #fff; z-index: 200; display: flex; flex-direction: column;
+            box-shadow: 15px 15px 0px var(--accent-red); border: 2px solid var(--ink-black);
+            opacity: 0; pointer-events: none; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.1); 
+            transform: scale(0.98) translateY(10px);
+        }
+        #pdf-modal.visible { opacity: 1; pointer-events: auto; transform: scale(1) translateY(0); }
+        
+        #pdf-modal-header { 
+            padding: 15px 30px; border-bottom: 2px solid var(--ink-black); 
+            display: flex; justify-content: space-between; align-items: center; 
+            background: var(--paper-bg); 
+        }
+        .pdf-title { font-family: 'Space Grotesk'; font-weight: 700; font-size: 1.2rem; text-transform: uppercase; letter-spacing: 1px;}
+        
+        #close-pdf-btn {
+            background: var(--ink-black); color: #fff; border: none; padding: 8px 20px;
+            font-size: 0.85rem; font-family: inherit; font-weight: 600; cursor: pointer; 
+            transition: all 0.2s; text-transform: uppercase; letter-spacing: 1px;
+        }
+        #close-pdf-btn:hover { background: var(--accent-red); }
+        
+        #pdf-frame { flex-grow: 1; width: 100%; border: none; background: #e2e8f0; }
+
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="noise-overlay"></div>
+    <div id="crosshair"></div>
+    <div id="interaction-prompt">CLICK TO VIEW</div>
+
+    <div id="blocker">
+        <div id="instructions">
+            <div class="title-large">图纸<span class="highlight-red">展厅</span></div>
+            <div style="font-size: 1rem; color: #777; letter-spacing: 3px; text-transform: uppercase;">The Collage Gallery</div>
+            <div class="controls-hint">
+                W A S D - 漫游空间<br>
+                MOUSE - 环顾四周<br>
+                TARGET - 交互详情<br>
+                ESC - 暂停呼出
+            </div>
+            <div style="margin-top: 50px; font-size: 1.1rem; border-bottom: 2px solid #111; display: inline-block; padding-bottom: 5px; font-weight: 600; transition: color 0.2s;">
+                步入展厅 / ENTER
+            </div>
+        </div>
+    </div>
+
+    <!-- 常规信息卡片 -->
+    <div id="info-card">
+        <h3 id="info-title">标题</h3>
+        <div id="info-tags"></div>
+        <div id="info-description">描述</div>
+        <div style="font-weight: 600; font-size: 0.9rem; margin-top: 20px; border-top: 1px solid #ccc; padding-top: 15px;">Key Metrics</div>
+        <ul id="info-metrics" class="metrics-list"></ul>
+        <button id="close-btn" class="btn-style">收起 / Close</button>
+    </div>
+
+    <!-- 全屏 PDF 预览模态框 -->
+    <div id="pdf-modal">
+        <div id="pdf-modal-header">
+            <div class="pdf-title">Alien Portfolio <span style="color: var(--accent-red); font-weight: 400; font-family: monospace;">[ ARCHIVE.PDF ]</span></div>
+            <button id="close-pdf-btn">返回展厅 / Return</button>
+        </div>
+        <iframe id="pdf-frame" src="https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf"></iframe>
+    </div>
+
+    <script>
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        const paperColor = 0xfbfaf6;
+        scene.background = new THREE.Color(paperColor);
+        scene.fog = new THREE.Fog(paperColor, 10, 45); 
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const baseCameraY = 2.6; 
+        camera.position.set(0, baseCameraY, 16); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+        container.appendChild(renderer.domElement);
+
+        function createGridTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024; canvas.height = 1024; 
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fbfaf6'; ctx.fillRect(0, 0, 1024, 1024); 
+            ctx.strokeStyle = 'rgba(0,0,0,0.06)'; ctx.lineWidth = 2; 
+            for(let i=0; i<=1024; i+=64) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 1024); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(1024, i); ctx.stroke();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        // ==========================================
+        // 🩸 新增：红色纵向线条肌理生成器
+        // ==========================================
+        function createRedLinesTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024; canvas.height = 1024; 
+            const ctx = canvas.getContext('2d');
+            
+            // 取消红色填充，换回温和的图纸底色
+            ctx.fillStyle = '#fbfaf6'; 
+            ctx.fillRect(0, 0, 1024, 1024); 
+            
+            // 绘制红色的纵向线条作为肌理
+            ctx.strokeStyle = '#d12a2a'; 
+            ctx.lineWidth = 3; // 线条粗细适中，保证质感
+            for(let i=0; i<=1024; i+=32) { // 较密的线条间距
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 1024); ctx.stroke();
+            }
+            
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        const texGrid = createGridTexture();
+        const texRedLines = createRedLinesTexture(); // 实例化红色线条纹理
+        
+        // 地面与天花板应用全新的红色线条材质
+        const matFloor = new THREE.MeshBasicMaterial({ map: texRedLines });
+        
+        const matWallClean = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+        const matRed = new THREE.MeshBasicMaterial({ color: 0xd12a2a, side: THREE.DoubleSide }); 
+        const matWhite = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+        const matInvisible = new THREE.MeshBasicMaterial({ visible: false });
+
+        function createSketchEdges(geometry, color = 0x111111, opacity = 0.4) {
+            const edgesGeo = new THREE.EdgesGeometry(geometry);
+            return new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({
+                color: color, transparent: true, opacity: opacity, depthWrite: false
+            }));
+        }
+
+        const roomSize = 50;
+        const roomHeight = 12;
+        const wallDepth = 0.4; // 🧱 新增：定义墙体厚度为 0.4 米
+        const colliders = []; 
+
+        function createWall(w, h, x, z, rotY, baseMat) {
+            // 将平面的 PlaneGeometry 改为有体积的 BoxGeometry
+            const geo = new THREE.BoxGeometry(w, h, wallDepth);
+            const wall = new THREE.Mesh(geo, baseMat);
+            wall.position.set(x, h/2, z);
+            wall.rotation.y = rotY;
+            // 边缘线包围盒会自动适应 3D 长方体的所有边
+            wall.add(createSketchEdges(geo, 0x111111, 0.2)); 
+            scene.add(wall);
+            // 碰撞检测数组中加入墙的厚度 (d)
+            colliders.push({ x: x, z: z, w: w, d: wallDepth, rotY: rotY });
+            return wall;
+        }
+
+        // ==========================================
+        // 🏠 房间基础与墙体 (包含地面与天花板)
+        // ==========================================
+        const floorGeo = new THREE.PlaneGeometry(roomSize, roomSize);
+        texRedLines.repeat.set(roomSize/4, roomSize/4); // 调整红色线条的密集度
+        
+        // 1. 地面
+        const floor = new THREE.Mesh(floorGeo, matFloor);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        // 2. 天花板 (与地面镜像相对)
+        const ceiling = new THREE.Mesh(floorGeo, matFloor);
+        ceiling.rotation.x = Math.PI / 2; // 面朝下
+        ceiling.position.y = roomHeight; // 放置在房间最高处
+        scene.add(ceiling);
+
+        createWall(roomSize, roomHeight, 0, -roomSize/2, 0, matWallClean); 
+        createWall(roomSize, roomHeight, 0, roomSize/2, Math.PI, matWallClean); 
+        createWall(roomSize, roomHeight, -roomSize/2, 0, Math.PI/2, matWallClean); 
+        createWall(roomSize, roomHeight, roomSize/2, 0, -Math.PI/2, matWallClean); 
+
+        // 连续无缝 U 型隔断墙
+        createWall(18, roomHeight, 1, 4, 0, matWallClean); 
+        createWall(18, roomHeight, -8, -5, Math.PI/2, matWallClean);
+        createWall(18, roomHeight, 10, -5, Math.PI/2, matRed);
+
+        // 微调墙面红色贴片的位置 (紧贴加厚后的墙面：x=-7.8 外侧)
+        const redCollage = new THREE.Mesh(new THREE.PlaneGeometry(8, 7), matRed);
+        redCollage.position.set(-7.79, 4.5, -6); 
+        redCollage.rotation.y = Math.PI/2;
+        redCollage.add(createSketchEdges(new THREE.PlaneGeometry(8, 7), 0x111111, 0.5));
+        scene.add(redCollage);
+
+        // ==========================================
+        // 📺 动态电视屏幕 (CRT 打字机效果)
+        // ==========================================
+        let tvScreenObj = null;
+
+        function createTVScreen(x, y, z, rotY) {
+            const group = new THREE.Group();
+            group.position.set(x, y, z);
+            group.rotation.y = rotY;
+            scene.add(group);
+
+            const frameGeo = new THREE.BoxGeometry(7, 4.5, 0.3);
+            const frameMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+            group.add(frame);
+
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            const texture = new THREE.CanvasTexture(canvas);
+            const screenMat = new THREE.MeshBasicMaterial({ map: texture });
+            const screen = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 4.1), screenMat);
+            screen.position.z = 0.16; 
+            group.add(screen);
+
+            // 下方指向左侧的红色引导箭头
+            const arrowShape = new THREE.Shape();
+            arrowShape.moveTo(0.6, 0.15); arrowShape.lineTo(0.6, -0.15); arrowShape.lineTo(-0.2, -0.15);
+            arrowShape.lineTo(-0.2, -0.4); arrowShape.lineTo(-0.8, 0); arrowShape.lineTo(-0.2, 0.4);
+            arrowShape.lineTo(-0.2, 0.15); arrowShape.lineTo(0.6, 0.15);
+            const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+            const arrowMat = new THREE.MeshBasicMaterial({ color: 0xd12a2a, side: THREE.DoubleSide }); 
+            const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
+            arrowMesh.add(createSketchEdges(arrowGeo, 0x111111, 0.6));
+            arrowMesh.position.set(0, -3.2, 0.2); 
+            group.add(arrowMesh);
+
+            const lines = [
+                "WANDERER, STEP INTO THE VOID,",
+                "WHERE DIMENSIONS FOLD AND GRIDS ALIGN.",
+                "SEEK THE NODES OF CRIMSON HUE,",
+                "TO UNVEIL THE MATRIX BY DESIGN."
+            ];
+
+            let charIndex = 0; let lastTypeTime = 0; let isWaiting = false;
+            const totalChars = lines.join('').length;
+
+            group.userData.update = (time) => {
+                arrowMesh.position.x = Math.sin(time * 3.5) * 0.15; // 箭头动画
+
+                if (isWaiting) {
+                    if (time - lastTypeTime > 5.0) { charIndex = 0; isWaiting = false; }
+                    return;
+                }
+
+                if (time - lastTypeTime > 0.06) {
+                    lastTypeTime = time;
+                    charIndex++;
+                    if (charIndex > totalChars) isWaiting = true;
+
+                    ctx.fillStyle = '#050505'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+                    for(let i = 0; i < canvas.height; i += 4) ctx.fillRect(0, i, canvas.width, 2);
+
+                    ctx.font = 'bold 38px "Courier New", monospace';
+                    ctx.fillStyle = '#00ff41'; ctx.shadowColor = '#00ff41'; ctx.shadowBlur = 12;
+
+                    let currentCount = 0;
+                    for (let i = 0; i < lines.length; i++) {
+                        const line = lines[i];
+                        if (currentCount + line.length < charIndex) {
+                            ctx.fillText(line, 60, 140 + i * 80);
+                            currentCount += line.length;
+                        } else {
+                            const drawChars = charIndex - currentCount;
+                            const cursor = (Math.floor(time * 2) % 2 === 0) ? '_' : '';
+                            ctx.fillText(line.substring(0, drawChars) + cursor, 60, 140 + i * 80);
+                            break;
+                        }
+                    }
+                    texture.needsUpdate = true;
+                }
+            };
+            return group;
+        }
+
+        // 电视机稍微向外突出，以适应新墙厚度 (Z从4.2移至4.35)
+        tvScreenObj = createTVScreen(1, 3.8, 4.35, 0);
+
+
+        // ==========================================
+        // 4. 数据与策展内容
+        // ==========================================
+        const artworks = [];
+        const projectData = {
+            'agent_orchestration': {
+                title: 'Agent Orchestration',
+                description: '负责 AI 智能体的整体编排。红色的核心节点被规则线框环绕，以 3D 动力学装置的形式置于空间中央，暗示其空间调度与任务路由能力。',
+                tags: ['架构设计', '多模型流转', '状态机'],
+                metrics: ['平均响应链路缩短 30%', '多模型调用失败率下降 40%']
+            },
+            'vector_rag': {
+                title: 'Vector RAG 架构',
+                description: '重构 RAG 数据检索机制。以挂画的形式，将非结构化数据映射至几何切片，强调「先切片，再检索」的产品化思路。',
+                tags: ['RAG 检索', '数据工程'],
+                metrics: ['Top-3 命中率提升约 20%', '知识库维护成本降低 50%']
+            },
+            'urban_grid': {
+                title: 'Urban Flight Grid',
+                description: '结合空间思维的低空经济/城市航迹设计。红墙上的线框图代表算法在城市上空不断寻找最优航迹与容量分配。',
+                tags: ['空间计算', '路径算法'],
+                metrics: ['平均航迹长度缩短 15%', '关键走廊拥塞度降低']
+            },
+            'data_pipeline': {
+                title: 'Data Pipeline',
+                description: '隐喻数据处理的流转过程。',
+                tags: ['数据流', '可视化'],
+                metrics: ['吞吐量提升 50%', '延迟控制在毫秒级']
+            },
+            'generative_design': {
+                title: 'Generative Form',
+                description: '基于参数化算法生成的变异体块。置于外部空间，探索规则与随机性在三维空间中的边界。',
+                tags: ['算法生成', '参数化'],
+                metrics: ['生成效率提升 300%', '形态多样性高']
+            },
+            'exp_placeholder_1': {
+                title: '经历 01：项目名称',
+                description: '这是新增的经历1。位于左侧隔断墙的背面区域。',
+                tags: ['核心标签1', '核心标签2'],
+                metrics: ['业务指标增长 XX%', '效率提升 XX%']
+            },
+            'exp_placeholder_2': {
+                title: '经历 02：项目名称',
+                description: '这是新增的经历2。位于右侧红墙的背面区域。',
+                tags: ['核心标签1', '核心标签2'],
+                metrics: ['业务指标增长 XX%', '效率提升 XX%']
+            },
+            'exp_placeholder_3': {
+                title: '经历 03：项目名称',
+                description: '这是新增的经历3。填补了内部空间右侧墙壁的空缺位置。',
+                tags: ['核心标签1', '核心标签2'],
+                metrics: ['业务指标增长 XX%', '效率提升 XX%']
+            },
+            // 新增外墙作品的数据
+            'exp_placeholder_4': {
+                title: '外墙探索 01：项目名称',
+                description: '挂在空间左侧的最外缘边界墙上。打破核心区域的聚焦，鼓励向边缘的探索。',
+                tags: ['外围探索', '广域网络'],
+                metrics: ['覆盖率 100%', '性能提升 XX%']
+            },
+            'exp_placeholder_5': {
+                title: '外墙探索 02：项目名称',
+                description: '挂在空间右侧的最外缘边界墙上。作为环境上下文的补充信息节点。',
+                tags: ['边界计算', '系统生态'],
+                metrics: ['扩展性强', '维护成本降低 XX%']
+            },
+            'exp_placeholder_6': {
+                title: '后视盲区 03：项目名称',
+                description: '位于出生点正后方的墙壁上。转身向后看，往往能发现被忽略的风景。',
+                tags: ['逆向工程', '回溯思维'],
+                metrics: ['隐藏节点', '驻留时间增加']
+            },
+            // PDF 作品集专用标记
+            'pdf_portfolio': { title: 'PDF Portfolio' }
+        };
+
+        // 创建挂画 (Painting)
+        function createPainting(id, x, y, z, rotY, w, h, buildFunc) {
+            const group = new THREE.Group();
+            group.position.set(x, y, z);
+            group.rotation.y = rotY;
+            group.userData.baseY = y; 
+            scene.add(group);
+
+            const canvasGeo = new THREE.PlaneGeometry(w, h);
+            const canvasMesh = new THREE.Mesh(canvasGeo, matWhite);
+            canvasMesh.add(createSketchEdges(canvasGeo, 0x111111, 0.8)); 
+            group.add(canvasMesh);
+
+            buildFunc(group);
+
+            const frameGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(w + 0.6, h + 0.6));
+            const interactFrame = new THREE.LineSegments(frameGeo, new THREE.LineDashedMaterial({color: 0xd12a2a, dashSize: 0.15, gapSize: 0.15}));
+            interactFrame.computeLineDistances();
+            interactFrame.position.z = 0.05; 
+            interactFrame.material.opacity = 0.3; 
+            interactFrame.material.transparent = true;
+            group.add(interactFrame);
+
+            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.5), matInvisible);
+            hitbox.position.z = 0;
+            hitbox.userData = { isArtwork: true, id: id, frame: interactFrame };
+            group.add(hitbox);
+            artworks.push(hitbox);
+
+            return group;
+        }
+
+        // 创建 3D 浮空装置
+        function create3DArtPiece(id, x, y, z, buildFunc) {
+            const group = new THREE.Group();
+            group.position.set(x, y, z);
+            group.userData.baseY = y;
+            scene.add(group);
+
+            buildFunc(group);
+
+            const frameGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(2.5, 2.5));
+            const interactFrame = new THREE.LineSegments(frameGeo, new THREE.LineDashedMaterial({color: 0xd12a2a, dashSize: 0.15, gapSize: 0.15}));
+            interactFrame.computeLineDistances();
+            interactFrame.position.z = 1.2; 
+            interactFrame.material.opacity = 0.3;
+            interactFrame.material.transparent = true;
+            group.add(interactFrame);
+
+            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 4), matInvisible);
+            hitbox.userData = { isArtwork: true, id: id, frame: interactFrame };
+            group.add(hitbox);
+            artworks.push(hitbox);
+
+            return group;
+        }
+
+        // 核心装置：居中于U型展区内部
+        const artAgentGroup = create3DArtPiece('agent_orchestration', 1, 3.5, -6, (group) => {
+            const matDarkLine = new THREE.LineBasicMaterial({color: 0x222222});
+            const box1 = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.5, 1.5, 1.5)), matDarkLine);
+            const box2 = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.2, 1.2, 1.2)), matDarkLine);
+            const core = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), matRed);
+            group.add(box1, box2, core);
+            group.userData.customUpdate = (time) => {
+                box1.rotation.y = time * 0.3; box1.rotation.x = time * 0.2;
+                box2.rotation.y = -time * 0.4;
+                core.rotation.x = time * 0.5; core.rotation.y = time * 0.5;
+            };
+        });
+
+        // 左侧内墙：Vector RAG (向外偏移至 -7.78 以浮于厚墙表面)
+        const artVectorGroup = createPainting('vector_rag', -7.78, 4.5, 0.5, Math.PI/2, 3, 4, (group) => {
+            const matBlackPlane = new THREE.MeshBasicMaterial({color: 0x111111});
+            const circle = new THREE.Mesh(new THREE.CircleGeometry(0.8, 32), matBlackPlane);
+            circle.position.set(-0.2, 0.5, 0.01);
+            const triangle = new THREE.Mesh(new THREE.CircleGeometry(1.0, 3), matRed);
+            triangle.position.set(0.4, -0.2, 0.02);
+            triangle.rotation.z = Math.PI/6;
+            const lines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(2, 2)), new THREE.LineBasicMaterial({color: 0x555555}));
+            lines.position.set(0, -0.8, 0.03);
+            group.add(circle, triangle, lines);
+        });
+
+        // 右侧红墙：Urban Grid (向外偏移至 9.78)
+        const artUrbanGroup = createPainting('urban_grid', 9.78, 4.2, -1, -Math.PI/2, 5, 3.5, (group) => {
+            const matDarkLine = new THREE.LineBasicMaterial({color: 0x111111, linewidth: 2});
+            const gridGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(4, 2.5, 8, 5));
+            const grid = new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({color: 0xcccccc}));
+            grid.position.z = 0.01;
+            const pts = [];
+            for(let i=0; i<12; i++) pts.push(new THREE.Vector3((Math.random()-0.5)*3.8, (Math.random()-0.5)*2.3, 0.02));
+            const track = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), matDarkLine);
+            group.add(grid, track);
+        });
+
+        // 正面墙壁内侧：Data Pipeline (向外偏移至 3.78)
+        const artDataPipeline = createPainting('data_pipeline', 1, 4.5, 3.78, Math.PI, 4, 2.5, (group) => {
+            const pts1 = [], pts2 = [];
+            for(let i=0; i<10; i++) pts1.push(new THREE.Vector3((Math.random()-0.5)*3.5, (Math.random()-0.5)*2, 0.02));
+            for(let i=0; i<10; i++) pts2.push(new THREE.Vector3((Math.random()-0.5)*3.5, (Math.random()-0.5)*2, 0.02));
+            const line1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), new THREE.LineBasicMaterial({color: 0xd12a2a}));
+            const line2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), new THREE.LineBasicMaterial({color: 0x444444}));
+            group.add(line1, line2);
+        });
+
+        // 外部隐藏区域：参数化几何装置
+        const artGenDesign = create3DArtPiece('generative_design', -15, 4.5, -5, (group) => {
+            const geo1 = new THREE.IcosahedronGeometry(1.4, 0);
+            const mesh1 = new THREE.Mesh(geo1, matWhite);
+            mesh1.add(createSketchEdges(geo1, 0x111111, 0.6));
+            
+            const geo2 = new THREE.OctahedronGeometry(0.8, 0);
+            const mesh2 = new THREE.Mesh(geo2, matRed);
+            mesh2.add(createSketchEdges(geo2, 0x111111, 0.8));
+            
+            group.add(mesh1, mesh2);
+            group.userData.customUpdate = (time) => {
+                mesh1.rotation.y = time * 0.15;
+                mesh1.rotation.x = time * 0.1;
+                mesh2.rotation.y = -time * 0.25;
+            };
+        });
+
+        // ==========================================
+        // 📄 挂在墙上的 PDF 引导画作 (移至空间最深处)
+        // ==========================================
+        // 放置在空间底部的尽头厚墙外缘 (Z=-24.78)
+        const artPdfCover = createPainting('pdf_portfolio', 0, 4.5, -24.78, 0, 4.5, 3.2, (group) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024; canvas.height = 768;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = '#fbfaf6'; ctx.fillRect(0,0,1024,768);
+            ctx.strokeStyle = '#d12a2a'; ctx.lineWidth = 12; ctx.strokeRect(40, 40, 944, 688);
+            
+            ctx.fillStyle = '#111111'; ctx.font = 'bold 80px "Space Grotesk", sans-serif';
+            ctx.fillText('SELECTED WORKS', 80, 180);
+            ctx.font = '50px "Space Grotesk", sans-serif';
+            ctx.fillText('ALIEN ARCHITECTURE', 80, 260);
+            
+            ctx.fillStyle = '#444444'; ctx.font = '30px "Courier New", monospace';
+            ctx.fillText('>> PORTFOLIO_ARCHIVE.PDF', 80, 450);
+            ctx.fillText('>> 25 MB', 80, 500);
+
+            ctx.fillStyle = '#d12a2a'; ctx.fillRect(40, 600, 944, 128);
+            ctx.fillStyle = '#ffffff'; ctx.font = 'bold 45px "Space Grotesk", sans-serif';
+            ctx.fillText('CLICK TO OPEN PDF READER', 80, 680);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4.3, 3.0), new THREE.MeshBasicMaterial({map: tex}));
+            mesh.position.z = 0.02;
+            group.add(mesh);
+        });
+
+        // ==========================================
+        // 🖼️ 重新排布的占位展品 (移至外围区域)
+        // ==========================================
+        
+        // 占位展品 1：左侧隔断墙外侧 (偏移至 -8.22)
+        const artExp1 = createPainting('exp_placeholder_1', -8.22, 4.2, -3, -Math.PI/2, 3, 4, (group) => {
+            const circle = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshBasicMaterial({color: 0xe0e0e0}));
+            circle.position.z = 0.01;
+            const cross = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(2, 2)), new THREE.LineBasicMaterial({color: 0x111111}));
+            cross.position.z = 0.02;
+            group.add(circle, cross);
+        });
+
+        // 占位展品 2：右侧红墙外侧 (偏移至 10.22)
+        const artExp2 = createPainting('exp_placeholder_2', 10.22, 4.2, -3, Math.PI/2, 3, 4, (group) => {
+            const rect = new THREE.Mesh(new THREE.PlaneGeometry(2, 2.5), new THREE.MeshBasicMaterial({color: 0x111111}));
+            rect.position.z = 0.01;
+            const line = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.2), new THREE.MeshBasicMaterial({color: 0xd12a2a}));
+            line.position.set(0, -0.5, 0.02);
+            group.add(rect, line);
+        });
+
+        // 占位展品 3：右侧红墙的内侧后半段 (偏移至 9.78)
+        const artExp3 = createPainting('exp_placeholder_3', 9.78, 4.5, -8, -Math.PI/2, 4, 3, (group) => {
+            const grid = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(3, 2, 6, 4)), new THREE.LineBasicMaterial({color: 0x888888}));
+            grid.position.z = 0.01;
+            group.add(grid);
+        });
+
+        // ==========================================
+        // 🧱 新增：放置在空间【最外层墙壁】上的作品
+        // ==========================================
+
+        // 占位展品 4：房间最左侧边界外墙 (偏移至 -24.78)
+        const artExp4 = createPainting('exp_placeholder_4', -24.78, 4.5, 0, Math.PI/2, 4, 3, (group) => {
+            const linesGeo = new THREE.PlaneGeometry(3, 2, 8, 8);
+            const lines = new THREE.LineSegments(new THREE.EdgesGeometry(linesGeo), new THREE.LineBasicMaterial({color: 0x888888}));
+            lines.position.z = 0.01;
+            const centerDot = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({color: 0xd12a2a}));
+            centerDot.position.z = 0.02;
+            group.add(lines, centerDot);
+        });
+
+        // 占位展品 5：房间最右侧边界外墙 (偏移至 24.78)
+        const artExp5 = createPainting('exp_placeholder_5', 24.78, 4.5, 0, -Math.PI/2, 4, 3, (group) => {
+            const rect1 = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2), new THREE.MeshBasicMaterial({color: 0x111111}));
+            rect1.position.set(-0.5, 0, 0.01);
+            const rect2 = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2), new THREE.MeshBasicMaterial({color: 0xcccccc}));
+            rect2.position.set(0.5, -0.2, 0.01);
+            group.add(rect1, rect2);
+        });
+
+        // 占位展品 6：出生点背后的外墙 (偏移至 24.78)
+        const artExp6 = createPainting('exp_placeholder_6', -6, 4.5, 24.78, Math.PI, 5, 3.5, (group) => {
+            const curvePts = [];
+            for(let i=0; i<=20; i++) curvePts.push(new THREE.Vector3((i/20)*4-2, Math.sin(i*0.5)*1, 0.01));
+            const curve = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curvePts), new THREE.LineBasicMaterial({color: 0xd12a2a, linewidth: 2}));
+            const grid = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(4, 2.5, 4, 2)), new THREE.LineBasicMaterial({color: 0xdddddd}));
+            grid.position.z = 0.005;
+            group.add(curve, grid);
+        });
+
+        const allArtworks = [
+            artAgentGroup, artVectorGroup, artUrbanGroup, artDataPipeline, artGenDesign, 
+            artPdfCover, artExp1, artExp2, artExp3, artExp4, artExp5, artExp6
+        ];
+
+        allArtworks.forEach(art => {
+            art.userData.floatOffset = Math.random() * Math.PI * 2; 
+            art.userData.update = (time) => {
+                art.position.y = art.userData.baseY + Math.sin(time * 1.5 + art.userData.floatOffset) * 0.08;
+                if (art.userData.customUpdate) art.userData.customUpdate(time);
+            };
+        });
+
+        // ==========================================
+        // 5. 控制器与交互 UI
+        // ==========================================
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        const blocker = document.getElementById('blocker');
+        const instructions = document.getElementById('instructions');
+        
+        instructions.addEventListener('click', () => controls.lock());
+        
+        controls.addEventListener('lock', () => {
+            blocker.style.opacity = '0';
+            setTimeout(() => { blocker.style.display = 'none'; }, 500);
+        });
+        
+        controls.addEventListener('unlock', () => {
+            if (!infoCard.classList.contains('visible') && !pdfModal.classList.contains('visible')) {
+                blocker.style.display = 'flex';
+                requestAnimationFrame(() => { blocker.style.opacity = '1'; });
+            }
+        });
+        scene.add(controls.getObject());
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        const velocity = new THREE.Vector3();
+        let prevTime = performance.now();
+        let walkTime = 0; 
+
+        document.addEventListener('keydown', (e) => {
+            switch (e.code) { case 'KeyW': case 'ArrowUp': moveForward = true; break; case 'KeyA': case 'ArrowLeft': moveLeft = true; break; case 'KeyS': case 'ArrowDown': moveBackward = true; break; case 'KeyD': case 'ArrowRight': moveRight = true; break; }
+        });
+        document.addEventListener('keyup', (e) => {
+            switch (e.code) { case 'KeyW': case 'ArrowUp': moveForward = false; break; case 'KeyA': case 'ArrowLeft': moveLeft = false; break; case 'KeyS': case 'ArrowDown': moveBackward = false; break; case 'KeyD': case 'ArrowRight': moveRight = false; break; }
+        });
+
+        function checkCollision(x, z) {
+            // 动态修正环境大边界碰撞，兼容墙的厚度
+            const limit = roomSize / 2 - wallDepth / 2 - 0.8;
+            if (x < -limit || x > limit || z < -limit || z > limit) return true;
+            const playerRadius = 0.8; 
+            for (let wall of colliders) {
+                const dx = x - wall.x, dz = z - wall.z;
+                const localX = dx * Math.cos(-wall.rotY) - dz * Math.sin(-wall.rotY);
+                const localZ = dx * Math.sin(-wall.rotY) + dz * Math.cos(-wall.rotY);
+                // 碰撞检测算法加入了厚度修正 (wall.d / 2)
+                if (Math.abs(localZ) < (wall.d/2 + playerRadius) && Math.abs(localX) < wall.w/2 + playerRadius) return true;
+            }
+            return false;
+        }
+
+        const raycaster = new THREE.Raycaster();
+        const centerPoint = new THREE.Vector2(0, 0);
+        const crosshair = document.getElementById('crosshair');
+        const prompt = document.getElementById('interaction-prompt');
+        let currentTarget = null; 
+
+        function checkIntersections() {
+            if (!controls.isLocked) return;
+            raycaster.setFromCamera(centerPoint, camera);
+            const intersects = raycaster.intersectObjects(artworks);
+            
+            if (intersects.length > 0 && intersects[0].distance < 8) { 
+                const hitObj = intersects[0].object;
+                if (currentTarget !== hitObj) {
+                    if (currentTarget && currentTarget.userData.frame) currentTarget.userData.frame.material.opacity = 0.3;
+                    currentTarget = hitObj;
+                    crosshair.classList.add('active');
+                    prompt.classList.add('show');
+                    if (currentTarget.userData.frame) currentTarget.userData.frame.material.opacity = 1.0;
+                }
+            } else {
+                if (currentTarget !== null) {
+                    if (currentTarget.userData.frame) currentTarget.userData.frame.material.opacity = 0.3;
+                    currentTarget = null;
+                    crosshair.classList.remove('active');
+                    prompt.classList.remove('show');
+                }
+            }
+        }
+
+        const infoCard = document.getElementById('info-card');
+        const infoTitle = document.getElementById('info-title');
+        const infoDesc = document.getElementById('info-description');
+        const infoTags = document.getElementById('info-tags');
+        const infoMetrics = document.getElementById('info-metrics');
+        const closeBtn = document.getElementById('close-btn');
+        
+        const pdfModal = document.getElementById('pdf-modal');
+        const closePdfBtn = document.getElementById('close-pdf-btn');
+
+        document.addEventListener('mousedown', () => {
+            if (controls.isLocked && currentTarget !== null) {
+                const id = currentTarget.userData.id;
+                controls.unlock(); 
+                showProjectDetails(id);
+            }
+        });
+
+        function showProjectDetails(id) {
+            crosshair.style.opacity = '0'; 
+            prompt.classList.remove('show');
+
+            if (id === 'pdf_portfolio') {
+                pdfModal.classList.add('visible');
+            } 
+            else {
+                const data = projectData[id];
+                infoTitle.textContent = data.title;
+                infoDesc.textContent = data.description;
+                
+                infoTags.innerHTML = '';
+                data.tags.forEach(tag => {
+                    const el = document.createElement('span'); el.className = 'tag'; el.textContent = tag;
+                    infoTags.appendChild(el);
+                });
+
+                infoMetrics.innerHTML = '';
+                data.metrics.forEach(m => {
+                    const li = document.createElement('li'); li.textContent = m;
+                    infoMetrics.appendChild(li);
+                });
+
+                infoCard.classList.add('visible');
+            }
+        }
+
+        closeBtn.addEventListener('click', () => {
+            infoCard.classList.remove('visible'); 
+            crosshair.style.opacity = '0.7';
+            controls.lock(); 
+        });
+
+        closePdfBtn.addEventListener('click', () => {
+            pdfModal.classList.remove('visible'); 
+            crosshair.style.opacity = '0.7';
+            controls.lock(); 
+        });
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const elapsed = clock.getElapsedTime();
+
+            allArtworks.forEach(art => art.userData.update(elapsed));
+
+            if (tvScreenObj && tvScreenObj.userData.update) {
+                tvScreenObj.userData.update(elapsed);
+            }
+
+            if (currentTarget && currentTarget.userData.frame) {
+                currentTarget.userData.frame.material.opacity = 0.6 + Math.sin(time * 0.005) * 0.4;
+            }
+
+            if (controls.isLocked) {
+                const delta = (time - prevTime) / 1000;
+                
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                const cameraObj = controls.getObject();
+                const forward = new THREE.Vector3();
+                const right = new THREE.Vector3();
+
+                cameraObj.getWorldDirection(forward);
+                forward.y = 0; forward.normalize();
+                right.crossVectors(forward, new THREE.Vector3(0, 1, 0));
+
+                const moveVector = new THREE.Vector3();
+                if (moveForward) moveVector.add(forward);
+                if (moveBackward) moveVector.sub(forward);
+                if (moveLeft) moveVector.sub(right);
+                if (moveRight) moveVector.add(right);
+
+                let isMoving = false;
+                const speed = 8.5;
+                if (moveVector.length() > 0) {
+                    moveVector.normalize();
+                    velocity.x = moveVector.x * speed;
+                    velocity.z = moveVector.z * speed;
+                    isMoving = true;
+                }
+
+                if (isMoving) {
+                    walkTime += delta * speed * 1.5; 
+                    cameraObj.position.y = baseCameraY + Math.sin(walkTime) * 0.06;
+                } else {
+                    walkTime = 0;
+                    cameraObj.position.y += (baseCameraY - cameraObj.position.y) * 0.1;
+                }
+
+                const oldX = cameraObj.position.x;
+                const oldZ = cameraObj.position.z;
+
+                cameraObj.position.x += velocity.x * delta;
+                if(checkCollision(cameraObj.position.x, cameraObj.position.z)) {
+                    cameraObj.position.x = oldX; velocity.x = 0;
+                }
+
+                cameraObj.position.z += velocity.z * delta;
+                if(checkCollision(cameraObj.position.x, cameraObj.position.z)) {
+                    cameraObj.position.z = oldZ; velocity.z = 0;
+                }
+            }
+
+            prevTime = time;
+            checkIntersections();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

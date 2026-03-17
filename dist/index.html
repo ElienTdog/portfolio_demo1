@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Agentonic Matrix - Alien的展厅</title>
+    <!-- 引入极具现代感和几何感的 Space Grotesk 字体 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            /* Brutalist palette: paper + ink + one loud accent + one utility accent */
+            --paper-bg: #fbfaf6;
+            --ink-black: #101010;
+            --accent-red: #d12a2a;
+            --accent-hi: #ffe500;
+            --muted-ink: rgba(16, 16, 16, 0.72);
+            --border-color: rgba(16, 16, 16, 0.28);
+            --border-strong: 3px solid var(--ink-black);
+            --shadow-offset: 14px;
+            --shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--accent-red);
+            --shadow-soft: 10px 10px 0 rgba(209, 42, 42, 0.22);
+            --radius: 0px;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: var(--paper-bg);
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: var(--ink-black);
+            user-select: none;
+            text-rendering: geometricPrecision;
+        }
+
+        ::selection { background: var(--accent-hi); color: var(--ink-black); }
+
+        /* Overlay frame + grid (brutalist printmaking vibe) */
+        #brutal-frame {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 6;
+        }
+        #brutal-frame::before {
+            content: "";
+            position: absolute;
+            inset: 18px;
+            border: 2px solid rgba(16,16,16,0.28);
+            box-shadow: 0 0 0 2px rgba(251,250,246,0.65) inset;
+        }
+        #brutal-frame::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background:
+                repeating-linear-gradient(0deg, rgba(16,16,16,0.055) 0px, rgba(16,16,16,0.055) 1px, transparent 1px, transparent 34px),
+                repeating-linear-gradient(90deg, rgba(16,16,16,0.04) 0px, rgba(16,16,16,0.04) 1px, transparent 1px, transparent 34px);
+            mix-blend-mode: multiply;
+            opacity: 0.75;
+        }
+
+        #canvas-container {
+            width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1;
+        }
+
+        /* 噪点层 - 降低了对比度，使其更自然 */
+        #noise-overlay {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            pointer-events: none; z-index: 7; opacity: 0.12;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.5' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+            mix-blend-mode: multiply;
+        }
+
+        /* ================= Brutalist UI ================= */
+        #blocker {
+            position: absolute; width: 100%; height: 100%;
+            background:
+                linear-gradient(0deg, rgba(251,250,246,0.88), rgba(251,250,246,0.88)),
+                repeating-linear-gradient(90deg, rgba(16,16,16,0.06) 0px, rgba(16,16,16,0.06) 2px, transparent 2px, transparent 18px);
+            backdrop-filter: blur(6px);
+            z-index: 50; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; text-align: center;
+            transition: opacity 0.5s ease, backdrop-filter 0.5s ease; /* 增加渐隐动画 */
+        }
+
+        #instructions {
+            width: min(780px, calc(100vw - 44px));
+            background:
+                linear-gradient(0deg, rgba(255,255,255,0.96), rgba(255,255,255,0.96));
+            border: var(--border-strong);
+            box-shadow: var(--shadow-soft);
+            padding: 48px 54px;
+            cursor: pointer;
+            transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.2, 1), box-shadow 0.18s ease, filter 0.18s ease;
+            backdrop-filter: blur(2px);
+            transform: rotate(-0.6deg);
+        }
+        #instructions:hover {
+            transform: translate(-3px, -3px) rotate(-0.2deg);
+            box-shadow: 12px 12px 0 rgba(209,42,42,0.28);
+            filter: contrast(1.05);
+        }
+        #instructions:active { 
+            transform: translate(6px, 6px) rotate(0deg);
+            box-shadow: 6px 6px 0 rgba(209,42,42,0.22);
+        }
+
+        .title-large {
+            font-size: clamp(2.1rem, 3.6vw, 3.15rem);
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            line-height: 1.03;
+        }
+        .highlight-red { color: var(--accent-red); }
+        .controls-hint { 
+            margin-top: 28px;
+            font-size: 0.95rem;
+            color: var(--muted-ink);
+            line-height: 2.05;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+            text-align: left;
+            display: inline-block;
+            border-top: 2px solid rgba(16,16,16,0.22);
+            padding-top: 18px;
+            width: min(520px, 100%);
+        }
+
+        .brutal-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+            font-size: 0.82rem;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            border: 2px solid var(--ink-black);
+            background: var(--paper-bg);
+            padding: 6px 10px;
+            margin-bottom: 18px;
+            box-shadow: 6px 6px 0 rgba(16,16,16,0.10);
+        }
+        .brutal-badge .dot {
+            width: 10px;
+            height: 10px;
+            background: var(--accent-red);
+            border: 2px solid var(--ink-black);
+        }
+        .brutal-subline {
+            margin-top: 10px;
+            font-size: 0.95rem;
+            color: var(--muted-ink);
+            letter-spacing: 2.2px;
+            text-transform: uppercase;
+        }
+        .enter-cta {
+            margin-top: 34px;
+            display: inline-flex;
+            align-items: baseline;
+            gap: 12px;
+            font-weight: 800;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+            border-bottom: 5px solid var(--ink-black);
+            padding-bottom: 6px;
+        }
+        .enter-cta .key {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+            background: var(--accent-hi);
+            border: 2px solid var(--ink-black);
+            padding: 2px 8px;
+            transform: rotate(-0.6deg);
+        }
+
+        /* 准星优化：增加旋转和精细度 */
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px;
+            pointer-events: none; z-index: 10; transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            opacity: 0.7;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: var(--ink-black); }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 1.5px; }
+        #crosshair::after { top: 0; left: 9px; width: 1.5px; height: 20px; }
+        #crosshair.active { 
+            transform: translate(-50%, -50%) scale(1.2) rotate(45deg); 
+            opacity: 1;
+        }
+        #crosshair.active::before, #crosshair.active::after { background: var(--accent-red); height: 2px;}
+
+        #interaction-prompt {
+            position: absolute; top: calc(50% + 30px); left: 50%; transform: translateX(-50%);
+            font-weight: 600; font-size: 0.8rem; color: #fff; background: var(--accent-red);
+            padding: 6px 12px; letter-spacing: 1px;
+            opacity: 0; transition: opacity 0.3s ease, transform 0.3s ease; z-index: 10; pointer-events: none;
+            box-shadow: 3px 3px 0px rgba(0,0,0,0.1);
+            border: 1px solid rgba(16,16,16,0.25);
+        }
+        #interaction-prompt.show {
+            opacity: 1; transform: translateX(-50%) translateY(0);
+        }
+
+        /* 详情卡片：更“粗野主义”且更有艺术信息结构 */
+        #info-card {
+            position: absolute; left: 80px; top: 50%; transform: translateY(-50%);
+            width: min(460px, calc(100vw - 44px));
+            background:
+                linear-gradient(0deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.96)),
+                repeating-linear-gradient(0deg, rgba(16,16,16,0.07) 0px, rgba(16,16,16,0.07) 2px, transparent 2px, transparent 16px);
+            border: 4px solid var(--ink-black);
+            box-shadow: var(--shadow);
+            padding: 34px;
+            z-index: 100;
+            opacity: 0; pointer-events: none; /* 默认隐藏 */
+            transition: opacity 0.4s ease, transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.1);
+            transform: translateY(-45%); /* 初始位置微调用于动画 */
+            backdrop-filter: blur(8px);
+        }
+        #info-card.visible {
+            opacity: 1; pointer-events: auto; transform: translateY(-50%);
+        }
+        
+        #info-title {
+            margin-top: 0;
+            font-size: 1.55rem;
+            border-bottom: 4px solid var(--ink-black);
+            padding-bottom: 14px;
+            margin-bottom: 18px;
+            font-weight: 700;
+            line-height: 1.2;
+            letter-spacing: 0.2px;
+            text-transform: uppercase;
+        }
+        #info-description {
+            font-size: 0.95rem;
+            line-height: 1.85;
+            color: rgba(16,16,16,0.86);
+            margin-bottom: 18px;
+        }
+        
+        .tag {
+            display: inline-block;
+            border: 2px solid var(--ink-black);
+            background: var(--accent-hi);
+            padding: 4px 10px;
+            margin-bottom: 10px;
+            margin-right: 8px;
+            font-size: 0.72rem;
+            color: var(--ink-black);
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            transform: rotate(-0.3deg);
+        }
+
+        .metrics-list { padding-left: 20px; margin-top: 15px; font-size: 0.9rem; color: #444; line-height: 1.8; }
+        .metrics-list li::marker { color: var(--accent-red); }
+
+        #close-btn {
+            margin-top: 22px;
+            background: var(--ink-black);
+            color: #fff;
+            border: 3px solid var(--ink-black);
+            padding: 12px 18px;
+            font-size: 0.95rem;
+            font-family: inherit;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+            text-transform: uppercase;
+            letter-spacing: 1.2px;
+            width: 100%;
+            box-shadow: 6px 6px 0 rgba(16,16,16,0.12);
+        }
+        #close-btn:hover { background: var(--accent-red); box-shadow: 8px 8px 0 rgba(16,16,16,0.10); }
+        #close-btn:active { transform: translate(3px, 3px); box-shadow: 3px 3px 0 rgba(16,16,16,0.14); }
+
+        /* ==========================================
+           📺 新增：全屏 PDF 预览模态框样式
+           ========================================== */
+        #pdf-modal {
+            position: absolute; top: 3%; left: 3%; width: 94%; height: 94%;
+            background:
+                linear-gradient(0deg, rgba(255,255,255,0.98), rgba(255,255,255,0.98)),
+                repeating-linear-gradient(90deg, rgba(16,16,16,0.07) 0px, rgba(16,16,16,0.07) 2px, transparent 2px, transparent 22px);
+            z-index: 200; display: flex; flex-direction: column;
+            box-shadow: 18px 18px 0 var(--accent-red);
+            border: 4px solid var(--ink-black);
+            opacity: 0; pointer-events: none; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.1); 
+            transform: scale(0.98) translateY(10px);
+        }
+        #pdf-modal.visible { opacity: 1; pointer-events: auto; transform: scale(1) translateY(0); }
+        
+        #pdf-modal-header { 
+            padding: 14px 22px; border-bottom: 4px solid var(--ink-black); 
+            display: flex; justify-content: space-between; align-items: center; 
+            background:
+                linear-gradient(0deg, var(--paper-bg), var(--paper-bg)),
+                repeating-linear-gradient(0deg, rgba(209,42,42,0.10) 0px, rgba(209,42,42,0.10) 2px, transparent 2px, transparent 12px);
+        }
+        .pdf-title { font-family: 'Space Grotesk'; font-weight: 700; font-size: 1.2rem; text-transform: uppercase; letter-spacing: 1px;}
+        
+        #close-pdf-btn {
+            background: var(--ink-black);
+            color: #fff;
+            border: 3px solid var(--ink-black);
+            padding: 10px 14px;
+            font-size: 0.85rem;
+            font-family: inherit;
+            font-weight: 800;
+            cursor: pointer; 
+            transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            box-shadow: 6px 6px 0 rgba(16,16,16,0.12);
+        }
+        #close-pdf-btn:hover { background: var(--accent-red); }
+        #close-pdf-btn:active { transform: translate(3px, 3px); box-shadow: 3px 3px 0 rgba(16,16,16,0.14); }
+        
+        #pdf-frame { flex-grow: 1; width: 100%; border: none; background: #e2e8f0; }
+
+        /* Small-screen ergonomics */
+        @media (max-width: 720px) {
+            #info-card { left: 22px; right: 22px; top: auto; bottom: 18px; transform: none; }
+            #info-card.visible { transform: none; }
+            #instructions { padding: 34px 28px; transform: rotate(-0.3deg); }
+            .controls-hint { width: 100%; }
+        }
+    </style>
+  <script type="module" crossorigin src="/assets/index-U8YZj90_.js"></script>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="brutal-frame"></div>
+    <div id="noise-overlay"></div>
+    
+    <div id="crosshair"></div>
+    <div id="interaction-prompt">CLICK TO VIEW</div>
+
+    <div id="blocker">
+        <div id="instructions">
+            <div class="brutal-badge"><span class="dot"></span> EXHIBIT MODE / BRUTAL</div>
+            <div class="title-large">Alien的<span class="highlight-red">展厅</span></div>
+            <div class="brutal-subline">The Collage Gallery</div>
+            <div class="controls-hint">
+                W A S D - 漫游空间<br>
+                MOUSE - 环顾四周<br>
+                TARGET - 交互详情<br>
+                ESC - 暂停呼出
+            </div>
+            <div style="margin-top: 26px; font-size: 0.95rem; color: #555; letter-spacing: 1px;">
+                个人经历持续更新中...
+            </div>
+            <div class="enter-cta">
+                <span>步入展厅</span>
+                <span class="key">ENTER</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="info-card">
+        <h3 id="info-title">标题</h3>
+        <div id="info-tags"></div>
+        <div id="info-description">描述</div>
+        <div id="info-metrics-title" style="font-weight: 600; font-size: 0.9rem; margin-top: 20px; border-top: 1px solid #ccc; padding-top: 15px;">Key Metrics</div>
+        <ul id="info-metrics" class="metrics-list"></ul>
+        <button id="close-btn">收起 / Close</button>
+    </div>
+
+    <!-- 全屏 PDF 预览模态框 -->
+    <div id="pdf-modal">
+        <div id="pdf-modal-header">
+            <div class="pdf-title">Alien Portfolio <span style="color: var(--accent-red); font-weight: 400; font-family: monospace;">[ zyx纯图作品集.pdf ]</span></div>
+            <button id="close-pdf-btn">返回展厅 / Return</button>
+        </div>
+        <iframe id="pdf-frame" src=""></iframe>
+    </div>
+
+</body>
+</html>

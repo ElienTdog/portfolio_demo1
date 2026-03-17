@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Agentonic Matrix - 极简图纸展厅</title>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #fbfaf6; /* 温和的图纸底色 */
+            font-family: 'Courier New', Courier, monospace;
+            color: #111111; user-select: none;
+        }
+
+        #canvas-container {
+            width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1;
+        }
+
+        /* 噪点层 - 维持水彩纸/图纸颗粒感，非常微弱 */
+        #noise-overlay {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            pointer-events: none; z-index: 5; opacity: 0.1;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.2' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+            mix-blend-mode: multiply;
+        }
+
+        /* ================= 极简图纸风 UI ================= */
+        #blocker {
+            position: absolute; width: 100%; height: 100%;
+            background-color: rgba(251, 250, 246, 0.9); backdrop-filter: blur(2px);
+            z-index: 50; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; text-align: center;
+        }
+
+        #instructions {
+            background: #fff; border: 1px solid #111; 
+            box-shadow: 6px 6px 0px rgba(0,0,0,0.05); 
+            padding: 40px 60px; cursor: pointer; transition: transform 0.1s;
+        }
+        #instructions:active { transform: translate(2px, 2px); box-shadow: 4px 4px 0px rgba(0,0,0,0.05); }
+
+        .title-large { font-size: 2.2rem; font-weight: 900; letter-spacing: 1px; margin-bottom: 10px; text-transform: uppercase; }
+        .highlight-red { color: #d12a2a; }
+        .controls-hint { margin-top: 30px; font-size: 0.9rem; color: #666; line-height: 2.0; font-weight: bold; }
+
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 16px; height: 16px;
+            pointer-events: none; z-index: 10; transition: all 0.2s;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #333; }
+        #crosshair::before { top: 7px; left: 0; width: 16px; height: 1px; }
+        #crosshair::after { top: 0; left: 7px; width: 1px; height: 16px; }
+        #crosshair.active { transform: translate(-50%, -50%) scale(1.5); }
+        #crosshair.active::before, #crosshair.active::after { background: #d12a2a; }
+
+        #interaction-prompt {
+            position: absolute; top: 55%; left: 50%; transform: translateX(-50%);
+            font-weight: bold; font-size: 0.85rem; color: #d12a2a; background: #fff;
+            border: 1px solid #111; padding: 4px 10px; display: none; z-index: 10; pointer-events: none;
+        }
+
+        #info-card {
+            position: absolute; left: 60px; top: 50%; transform: translateY(-50%);
+            width: 380px; background: rgba(255, 255, 255, 0.95); border: 1px solid #111;
+            box-shadow: 8px 8px 0px #d12a2a; /* 红色偏移阴影 */
+            padding: 35px; display: none; z-index: 100;
+        }
+        #info-title { margin-top: 0; font-size: 1.5rem; border-bottom: 1px solid #111; padding-bottom: 15px; margin-bottom: 20px; font-weight: 900; }
+        #info-description { font-size: 0.9rem; line-height: 1.8; color: #444; margin-bottom: 25px; font-weight: bold; }
+        .tag {
+            display: inline-block; border: 1px solid #999;
+            padding: 4px 10px; margin-bottom: 10px; margin-right: 8px; font-size: 0.75rem; color: #555;
+        }
+        #close-btn {
+            margin-top: 20px; background: #111; color: #fff; border: none; padding: 8px 20px;
+            font-size: 0.9rem; font-family: inherit; cursor: pointer; transition: all 0.2s; font-weight: bold;
+        }
+        #close-btn:active { transform: translate(2px, 2px); }
+
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="noise-overlay"></div>
+    
+    <div id="crosshair"></div>
+    <div id="interaction-prompt">[ CLICK ] 查阅项目画作</div>
+
+    <div id="blocker">
+        <div id="instructions">
+            <div class="title-large">图纸<span class="highlight-red">展厅</span></div>
+            <div style="font-size: 0.95rem; color: #888; letter-spacing: 1px;">The Collage Gallery</div>
+            <div class="controls-hint">
+                [ W A S D ] 漫游图纸空间<br>
+                [ 鼠标 ] 环顾四周<br>
+                [ 准星对准虚线框 + 左键 ] 交互<br>
+                [ ESC ] 暂停
+            </div>
+            <div style="margin-top: 40px; font-size: 1rem; border-bottom: 1px solid #111; display: inline-block; padding-bottom: 4px; font-weight: bold;">步入展厅</div>
+        </div>
+    </div>
+
+    <div id="info-card">
+        <h3 id="info-title">标题</h3>
+        <div id="info-description">描述</div>
+        <div id="info-tags"></div>
+        <div id="info-keypoints" style="margin-top: 10px; font-size: 0.85rem; color: #333;"></div>
+        <div id="info-metrics" style="margin-top: 10px; font-size: 0.85rem; color: #333;"></div>
+        <button id="detail-btn" style="margin-top: 16px; background:#fff;border:1px solid #111;padding:6px 14px;font-size:0.8rem;font-family:inherit;cursor:pointer;display:none;">查看完整项目稿（新窗口）</button>
+        <button id="close-btn">收起</button>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 初始化场景：扁平渲染，无光照
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        const paperColor = 0xfbfaf6;
+        scene.background = new THREE.Color(paperColor);
+        scene.fog = new THREE.Fog(paperColor, 5, 40); 
+
+        const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 1.9, 16); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        container.appendChild(renderer.domElement);
+
+        // ==========================================
+        // 2. 动态极简材质 (更纯净的图纸纹理)
+        // ==========================================
+        
+        // 1. 地面细网格
+        function createGridTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#f5f4ef'; ctx.fillRect(0, 0, 512, 512); 
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)'; ctx.lineWidth = 1;
+            for(let i=0; i<=512; i+=32) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        // 2. 墙面极简微点贴图 (代替繁杂的竖条纹)
+        function createDotTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 64, 64);
+            ctx.fillStyle = 'rgba(0,0,0,0.05)';
+            ctx.beginPath(); ctx.arc(32, 32, 1.5, 0, Math.PI*2); ctx.fill();
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        // 3. 局部的斜排线 (仅用于强调的隔断)
+        function createHatchTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fbfaf6'; ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.lineWidth = 1;
+            for(let i=-128; i<256; i+=6) { 
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i+128, 128); ctx.stroke();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        const texGrid = createGridTexture();
+        const texDot = createDotTexture();
+        const texHatch = createHatchTexture();
+
+        const matFloor = new THREE.MeshBasicMaterial({ map: texGrid });
+        const matWallClean = new THREE.MeshBasicMaterial({ map: texDot, color: 0xffffff });
+        const matWallHatch = new THREE.MeshBasicMaterial({ map: texHatch, color: 0xffffff });
+        const matRed = new THREE.MeshBasicMaterial({ color: 0xc92a2a }); 
+        const matWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        const matInvisible = new THREE.MeshBasicMaterial({ visible: false });
+
+        // ==========================================
+        // 3. 草图边缘线 (克制的手绘感)
+        // ==========================================
+        function createSketchEdges(geometry, color = 0x222222, opacity = 0.6) {
+            const edgesGeo = new THREE.EdgesGeometry(geometry);
+            const positions = edgesGeo.attributes.position.array;
+            const sketchPositions = [];
+            for (let i = 0; i < positions.length; i += 6) {
+                const x1 = positions[i], y1 = positions[i+1], z1 = positions[i+2];
+                const x2 = positions[i+3], y2 = positions[i+4], z2 = positions[i+5];
+                const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, cz = (z1 + z2) / 2;
+                const overshoot = 1.02; 
+                sketchPositions.push(
+                    cx + (x1 - cx) * overshoot, cy + (y1 - cy) * overshoot, cz + (z1 - cz) * overshoot,
+                    cx + (x2 - cx) * overshoot, cy + (y2 - cy) * overshoot, cz + (z2 - cz) * overshoot
+                );
+            }
+            const sketchGeo = new THREE.BufferGeometry();
+            sketchGeo.setAttribute('position', new THREE.Float32BufferAttribute(sketchPositions, 3));
+            return new THREE.LineSegments(sketchGeo, new THREE.LineBasicMaterial({
+                color: color, transparent: true, opacity: opacity, depthWrite: false
+            }));
+        }
+
+
+        // ==========================================
+        // 4. 构建有明确边界的“图纸房间”及墙面拼贴
+        // ==========================================
+        const roomSize = 40;
+        const roomHeight = 10;
+        const colliders = []; 
+
+        function createWall(w, h, x, z, rotY, baseMat) {
+            const geo = new THREE.PlaneGeometry(w, h);
+            const mat = baseMat.clone();
+            if (mat.map && mat.map !== texHatch) mat.map.repeat.set(w/2, h/2);
+            if (mat.map === texHatch) mat.map.repeat.set(w/4, h/4);
+
+            const wall = new THREE.Mesh(geo, mat);
+            wall.position.set(x, h/2, z);
+            wall.rotation.y = rotY;
+            wall.add(createSketchEdges(geo));
+            scene.add(wall);
+            colliders.push({ x: x, z: z, w: w, rotY: rotY });
+            return wall;
+        }
+
+        // --- 地面 ---
+        const floorGeo = new THREE.PlaneGeometry(roomSize, roomSize);
+        texGrid.repeat.set(roomSize/4, roomSize/4);
+        const floor = new THREE.Mesh(floorGeo, matFloor);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        // --- 外墙 ---
+        createWall(roomSize, roomHeight, 0, -roomSize/2, 0, matWallClean); 
+        createWall(roomSize, roomHeight, 0, roomSize/2, Math.PI, matWallClean); 
+        createWall(roomSize, roomHeight, -roomSize/2, 0, Math.PI/2, matWallClean); 
+        createWall(roomSize, roomHeight, roomSize/2, 0, -Math.PI/2, matWallClean); 
+
+        // --- 内部隔断 (营造动线) ---
+        // 迎面第一道墙 (斜排线纹理)
+        createWall(16, roomHeight, 0, 4, 0, matWallHatch); 
+        
+        // 左侧深入通道的背景墙
+        createWall(18, roomHeight, -8, -6, Math.PI/2, matWallClean);
+
+        // --- 【新增】：墙面上的二维红色拼贴元素 ---
+        // 在左侧通道墙面上贴一块不规则的红色平面色块
+        const redCollage = new THREE.Mesh(new THREE.PlaneGeometry(8, 7), matRed);
+        redCollage.position.set(-7.95, 4.5, -5); // 稍微离开墙面0.05，防止Z-fighting
+        redCollage.rotation.y = Math.PI/2;
+        redCollage.add(createSketchEdges(new THREE.PlaneGeometry(8, 7), 0x111111, 0.4));
+        scene.add(redCollage);
+
+        // 右侧的实体红墙
+        createWall(18, roomHeight, 10, -6, Math.PI/2, matRed);
+
+
+        // ==========================================
+        // 5. 策展展品：“挂在墙上的画”与 3D装置
+        // ==========================================
+        const artworks = [];
+        const projectData = {
+            'agent_orchestration': {
+                title: '01. 智能体装置 · Agent Orchestration',
+                description: '负责 AI 智能体的整体编排。红色的核心节点被规则线框环绕，以 3D 动力学装置的形式置于空间中央，暗示其空间调度与任务路由能力。',
+                tags: ['架构设计', '多模型流转', '状态机编排'],
+                keypoints: [
+                    '将复杂对话链路抽象为「节点 + 边」的可视化编排图',
+                    '基于有限状态机设计 Agent 生命周期与错误恢复策略',
+                    '支持按产品场景拆分子工作流，方便 A/B 迭代'
+                ],
+                metrics: [
+                    '平均响应链路缩短 30%',
+                    '多模型调用失败率下降 40%',
+                    '新增场景接入成本从「周」级降到「天」级'
+                ],
+                link: ''
+            },
+            'vector_rag': {
+                title: '02. 向量拼贴画 · Vector RAG',
+                description: '重构 RAG 数据检索机制。以挂画的形式，将非结构化数据映射至几何切片，强调「先切片，再检索」的产品化思路。',
+                tags: ['RAG 检索', '向量库', '数据工程'],
+                keypoints: [
+                    '从用户任务出发重新设计知识切片与分层索引',
+                    '通过「路由 + 重排」策略提升召回相关性',
+                    '将调参与实验结果可视化，方便产品/运营共同参与'
+                ],
+                metrics: [
+                    'Top-3 命中率提升约 20%',
+                    '知识库维护成本降低 50%',
+                    '业务侧问题单关闭效率显著提升'
+                ],
+                link: ''
+            },
+            'urban_grid': {
+                title: '03. 空间算法图纸 · Urban Flight Grid',
+                description: '结合空间思维的低空经济/城市航迹设计。红墙上的线框图代表算法在城市上空不断寻找最优航迹与容量分配。',
+                tags: ['空间计算', '城市规划', '路径算法'],
+                keypoints: [
+                    '将城市抽象为「网格 + 走廊」的可计算图纸',
+                    '对接路径规划算法（A* / Dijkstra + 约束）模拟通行能力',
+                    '把抽象的算法结果翻译成可读的设计语言与图纸'
+                ],
+                metrics: [
+                    '在模拟环境中平均航迹长度缩短 15%',
+                    '关键走廊拥塞度显著降低',
+                    '为后续产品形态探索提供了决策基础'
+                ],
+                link: ''
+            }
+        };
+
+        // 创建挂在墙上的 2D 画作 (Painting)
+        function createPainting(id, x, y, z, rotY, w, h, buildFunc) {
+            const group = new THREE.Group();
+            group.position.set(x, y, z);
+            group.rotation.y = rotY;
+            scene.add(group);
+
+            // 画布底板 (白底)
+            const canvasGeo = new THREE.PlaneGeometry(w, h);
+            const canvasMesh = new THREE.Mesh(canvasGeo, matWhite);
+            canvasMesh.add(createSketchEdges(canvasGeo, 0x111111, 0.8)); // 黑色画框
+            group.add(canvasMesh);
+
+            // 画作内容
+            buildFunc(group);
+
+            // 交互提示框 (红色虚线框，悬浮在画作外侧一点点)
+            const frameGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(w + 0.5, h + 0.5));
+            const interactFrame = new THREE.LineSegments(frameGeo, new THREE.LineDashedMaterial({color: 0xd12a2a, dashSize: 0.1, gapSize: 0.1}));
+            interactFrame.computeLineDistances();
+            interactFrame.position.z = 0.05; 
+            group.add(interactFrame);
+
+            // 碰撞盒
+            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.5), matInvisible);
+            hitbox.position.z = 0;
+            hitbox.userData = { isArtwork: true, id: id };
+            group.add(hitbox);
+            artworks.push(hitbox);
+
+            return group;
+        }
+
+        // 创建 3D 浮空装置
+        function create3DArtPiece(id, x, y, z, buildFunc) {
+            const group = new THREE.Group();
+            group.position.set(x, y, z);
+            scene.add(group);
+
+            buildFunc(group);
+
+            const frameGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(2, 2));
+            const interactFrame = new THREE.LineSegments(frameGeo, new THREE.LineDashedMaterial({color: 0xd12a2a, dashSize: 0.1, gapSize: 0.1}));
+            interactFrame.computeLineDistances();
+            interactFrame.position.z = 1.2; 
+            group.add(interactFrame);
+
+            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 4), matInvisible);
+            hitbox.userData = { isArtwork: true, id: id };
+            group.add(hitbox);
+            artworks.push(hitbox);
+
+            return group;
+        }
+
+        // 展品 1：第一道墙背后的 3D 动态装置 (维持空间丰富度)
+        const artAgentGroup = create3DArtPiece('agent_orchestration', 0, 3, -2, (group) => {
+            const matDarkLine = new THREE.LineBasicMaterial({color: 0x333333});
+            const box1 = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.5, 1.5, 1.5)), matDarkLine);
+            const box2 = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.2, 1.2, 1.2)), matDarkLine);
+            const core = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), matRed);
+            group.add(box1, box2, core);
+            group.userData.update = (time) => {
+                box1.rotation.y = time * 0.3; box1.rotation.x = time * 0.2;
+                box2.rotation.y = -time * 0.4;
+                core.rotation.x = time * 0.5;
+            };
+        });
+
+        // 展品 2：左侧走廊，挂在红色拼贴色块上的“几何拼贴画”
+        // 墙在 x=-8, 拼贴块在 x=-7.95, 画作挂在 x=-7.9 处，朝向 +X 面向中央
+        const artVectorGroup = createPainting('vector_rag', -7.9, 4, -5, Math.PI/2, 3, 4, (group) => {
+            // 画作内容：扁平的几何图形叠加 (贴紧画布 z=0.01)
+            const matBlackPlane = new THREE.MeshBasicMaterial({color: 0x111111});
+            
+            const circle = new THREE.Mesh(new THREE.CircleGeometry(0.8, 32), matBlackPlane);
+            circle.position.set(-0.2, 0.5, 0.01);
+            
+            const triangle = new THREE.Mesh(new THREE.CircleGeometry(1.0, 3), matRed);
+            triangle.position.set(0.4, -0.2, 0.02);
+            triangle.rotation.z = Math.PI/6;
+
+            const lines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(2, 2)), new THREE.LineBasicMaterial({color: 0x555555}));
+            lines.position.set(0, -0.8, 0.03);
+
+            group.add(circle, triangle, lines);
+            // 画作本身不动，不需要 update
+            group.userData.update = () => {}; 
+        });
+
+        // 展品 3：右侧红墙上挂着的“复杂算法线框画”
+        // 红墙在 x=10, 画作挂在 x=9.9 处，朝向 -X 面向中央
+        const artUrbanGroup = createPainting('urban_grid', 9.9, 4, -6, -Math.PI/2, 5, 3.5, (group) => {
+            // 画作内容：复杂的网格轨迹图
+            const matDarkLine = new THREE.LineBasicMaterial({color: 0x111111, linewidth: 2});
+            
+            // 底层网格
+            const gridGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(4, 2.5, 8, 5));
+            const grid = new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({color: 0xcccccc}));
+            grid.position.z = 0.01;
+
+            // 算法轨迹曲线 (生成随机连线)
+            const pts = [];
+            for(let i=0; i<10; i++) {
+                pts.push(new THREE.Vector3((Math.random()-0.5)*3.8, (Math.random()-0.5)*2.3, 0.02));
+            }
+            const track = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), matDarkLine);
+
+            group.add(grid, track);
+            group.userData.update = () => {}; 
+        });
+
+        const allArtworks = [artAgentGroup, artVectorGroup, artUrbanGroup];
+
+
+        // ==========================================
+        // 6. 漫游控制器与墙面碰撞
+        // ==========================================
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        const blocker = document.getElementById('blocker');
+        const instructions = document.getElementById('instructions');
+        
+        instructions.addEventListener('click', () => controls.lock());
+        controls.addEventListener('lock', () => blocker.style.display = 'none');
+        controls.addEventListener('unlock', () => {
+            if (document.getElementById('info-card').style.display !== 'block') blocker.style.display = 'flex';
+        });
+        scene.add(controls.getObject());
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        const velocity = new THREE.Vector3(), direction = new THREE.Vector3();
+        let prevTime = performance.now();
+
+        document.addEventListener('keydown', (e) => {
+            switch (e.code) {
+                case 'KeyW':
+                case 'ArrowUp':
+                    moveForward = true; break;
+                case 'KeyA':
+                case 'ArrowLeft':
+                    moveLeft = true; break;
+                case 'KeyS':
+                case 'ArrowDown':
+                    moveBackward = true; break;
+                case 'KeyD':
+                case 'ArrowRight':
+                    moveRight = true; break;
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            switch (e.code) {
+                case 'KeyW':
+                case 'ArrowUp':
+                    moveForward = false; break;
+                case 'KeyA':
+                case 'ArrowLeft':
+                    moveLeft = false; break;
+                case 'KeyS':
+                case 'ArrowDown':
+                    moveBackward = false; break;
+                case 'KeyD':
+                case 'ArrowRight':
+                    moveRight = false; break;
+            }
+        });
+
+        function checkCollision(x, z) {
+            const limit = roomSize / 2 - 0.5;
+            if (x < -limit || x > limit || z < -limit || z > limit) return true;
+            
+            const playerRadius = 0.8; 
+            for (let wall of colliders) {
+                const dx = x - wall.x;
+                const dz = z - wall.z;
+                const localX = dx * Math.cos(-wall.rotY) - dz * Math.sin(-wall.rotY);
+                const localZ = dx * Math.sin(-wall.rotY) + dz * Math.cos(-wall.rotY);
+                
+                if (Math.abs(localZ) < playerRadius && Math.abs(localX) < wall.w/2 + playerRadius) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // ==========================================
+        // 7. 射线交互
+        // ==========================================
+        const raycaster = new THREE.Raycaster();
+        const centerPoint = new THREE.Vector2(0, 0);
+        const crosshair = document.getElementById('crosshair');
+        const prompt = document.getElementById('interaction-prompt');
+        let currentTargetId = null;
+
+        function checkIntersections() {
+            if (!controls.isLocked) return;
+            raycaster.setFromCamera(centerPoint, camera);
+            const intersects = raycaster.intersectObjects(artworks);
+            if (intersects.length > 0 && intersects[0].distance < 7) { 
+                const id = intersects[0].object.userData.id;
+                if (currentTargetId !== id) {
+                    currentTargetId = id;
+                    crosshair.classList.add('active');
+                    prompt.style.display = 'block';
+                }
+            } else {
+                if (currentTargetId !== null) {
+                    currentTargetId = null;
+                    crosshair.classList.remove('active');
+                    prompt.style.display = 'none';
+                }
+            }
+        }
+
+        // ==========================================
+        // 8. UI 逻辑
+        // ==========================================
+        const infoCard = document.getElementById('info-card');
+        const infoTitle = document.getElementById('info-title');
+        const infoDesc = document.getElementById('info-description');
+        const infoTags = document.getElementById('info-tags');
+        const closeBtn = document.getElementById('close-btn');
+
+        document.addEventListener('mousedown', () => {
+            if (controls.isLocked && currentTargetId !== null) {
+                controls.unlock(); 
+                showProjectDetails(currentTargetId);
+            }
+        });
+
+        function showProjectDetails(id) {
+            const data = projectData[id];
+            infoTitle.textContent = data.title;
+            infoDesc.textContent = data.description;
+            infoTags.innerHTML = '';
+            data.tags.forEach(tag => {
+                const el = document.createElement('span');
+                el.className = 'tag'; el.textContent = tag;
+                infoTags.appendChild(el);
+            });
+            crosshair.style.display = 'none'; prompt.style.display = 'none';
+            infoCard.style.display = 'block';
+        }
+
+        closeBtn.addEventListener('click', () => {
+            infoCard.style.display = 'none'; crosshair.style.display = 'block';
+            controls.lock();
+        });
+
+        // ==========================================
+        // 9. 渲染循环
+        // ==========================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const elapsed = clock.getElapsedTime();
+
+            allArtworks.forEach(art => art.userData.update(elapsed));
+
+            if (controls.isLocked) {
+                const delta = (time - prevTime) / 1000;
+                
+                // 阻尼衰减
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                // 基于视角方向的移动（FPS 风格）
+                const cameraObj = controls.getObject();
+                const forward = new THREE.Vector3();
+                const right = new THREE.Vector3();
+
+                cameraObj.getWorldDirection(forward);
+                forward.y = 0;
+                forward.normalize();
+
+                right.crossVectors(forward, new THREE.Vector3(0, 1, 0));
+
+                const moveVector = new THREE.Vector3();
+                if (moveForward) moveVector.add(forward);
+                if (moveBackward) moveVector.sub(forward);
+                if (moveLeft) moveVector.sub(right);
+                if (moveRight) moveVector.add(right);
+
+                const speed = 8.0;
+                if (moveVector.length() > 0) {
+                    moveVector.normalize();
+                    velocity.x = moveVector.x * speed;
+                    velocity.z = moveVector.z * speed;
+                }
+
+                const obj = controls.getObject();
+                const oldX = obj.position.x;
+                const oldZ = obj.position.z;
+
+                obj.position.x += velocity.x * delta;
+                if(checkCollision(obj.position.x, obj.position.z)) {
+                    obj.position.x = oldX; 
+                    velocity.x = 0;
+                }
+
+                obj.position.z += velocity.z * delta;
+                if(checkCollision(obj.position.x, obj.position.z)) {
+                    obj.position.z = oldZ; 
+                    velocity.z = 0;
+                }
+            }
+
+            prevTime = time;
+            checkIntersections();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

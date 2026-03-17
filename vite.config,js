@@ -1,0 +1,11 @@
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  server: {
+    port: 3000,
+    open: true // 启动时自动在浏览器中打开
+  },
+  build: {
+    outDir: 'dist' // 以后打包上线的产物会放在这个文件夹里
+  }
+});
